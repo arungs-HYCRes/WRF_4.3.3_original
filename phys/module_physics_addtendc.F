@@ -26,7 +26,7 @@ MODULE module_physics_addtendc
 CONTAINS
 
 SUBROUTINE update_phy_ten(rph_tendf,rt_tendf,ru_tendf,rv_tendf,moist_tendf, &
-                      scalar_tendf,mu_tendf,                                &
+                      scalar_tendf,mu_tendf,tracer_tendf,                   & !gmm & dic
                       RTHRATEN,RTHBLTEN,RTHCUTEN,RTHSHTEN,                  &
                       RUBLTEN,RUCUTEN,RUSHTEN,                              &
                       RVBLTEN,RVCUTEN,RVSHTEN,                              &
@@ -38,6 +38,8 @@ SUBROUTINE update_phy_ten(rph_tendf,rt_tendf,ru_tendf,rv_tendf,moist_tendf, &
                       RUNDGDTEN,RVNDGDTEN,RTHNDGDTEN,RPHNDGDTEN,            &
                       RQVNDGDTEN,RMUNDGDTEN,                                &
                       rthfrten,rqvfrten,                                    & !fire
+                      RTRQVBLTEN,RTRQCBLTEN,RTRQIBLTEN,n_tracer,               & !gmm & dic
+                      RTRQVCUTEN,RTRQCCUTEN,RTRQRCUTEN,RTRQICUTEN,RTRQSCUTEN,  & !gmm & dic
                       n_moist,n_scalar,config_flags,rk_step,adv_moist_cond, &
                       ids, ide, jds, jde, kds, kde,                         &
                       ims, ime, jms, jme, kms, kme,                         &
@@ -51,7 +53,7 @@ SUBROUTINE update_phy_ten(rph_tendf,rt_tendf,ru_tendf,rv_tendf,moist_tendf, &
    INTEGER , INTENT(IN)        ::  ids, ide, jds, jde, kds, kde,   &
                                    ims, ime, jms, jme, kms, kme,   &
                                    its, ite, jts, jte, kts, kte,   &
-                                   n_moist,n_scalar,rk_step
+                                   n_moist,n_scalar,n_tracer,rk_step !gmm & dic
 
    LOGICAL , INTENT(IN)        :: adv_moist_cond
 
@@ -68,6 +70,9 @@ SUBROUTINE update_phy_ten(rph_tendf,rt_tendf,ru_tendf,rv_tendf,moist_tendf, &
 
    REAL , DIMENSION(ims:ime, kms:kme, jms:jme, n_scalar),           &
           INTENT(INOUT)     ::                        scalar_tendf
+
+   REAL , DIMENSION(ims:ime, kms:kme, jms:jme, n_tracer),           & !gmm & dic
+          INTENT(INOUT)     ::                        tracer_tendf
 
    REAL, DIMENSION(ims:ime, kms:kme, jms:jme), INTENT(IN  ) ::   &
                                                        RTHRATEN, &
@@ -103,7 +108,15 @@ SUBROUTINE update_phy_ten(rph_tendf,rt_tendf,ru_tendf,rv_tendf,moist_tendf, &
                                                      RPHNDGDTEN, &
                                                      RQVNDGDTEN, &
                                                       RUNDGDTEN, &
-                                                      RVNDGDTEN
+                                                      RVNDGDTEN, &
+                                                     RTRQVBLTEN, & !gmm & dic
+                                                     RTRQCBLTEN, &
+                                                     RTRQIBLTEN, &
+                                                     RTRQVCUTEN, &
+                                                     RTRQCCUTEN, &
+                                                     RTRQRCUTEN, &
+                                                     RTRQICUTEN, &
+                                                     RTRQSCUTEN
 
    REAL, DIMENSION(ims:ime, jms:jme), INTENT(IN  ) :: RMUNDGDTEN
 
@@ -120,18 +133,20 @@ SUBROUTINE update_phy_ten(rph_tendf,rt_tendf,ru_tendf,rv_tendf,moist_tendf, &
                       ims, ime, jms, jme, kms, kme,            &
                       its, ite, jts, jte, kts, kte             )
 
-   if (config_flags%bl_pbl_physics .gt. 0)                     &
+   if (config_flags%bl_pbl_physics .gt. 0)                     & !gmm & dic
       CALL phy_bl_ten(config_flags,rk_step,n_moist,n_scalar,   &
                       rt_tendf,ru_tendf,rv_tendf,moist_tendf,  &
                       scalar_tendf,adv_moist_cond,             &
+                      tracer_tendf,n_tracer,                   &
                       RTHBLTEN,RUBLTEN,RVBLTEN,                &
                       RQVBLTEN,RQCBLTEN,RQIBLTEN,              &
                       RQNIBLTEN,                               &! For CAMUWPBL
+                      RTRQVBLTEN,RTRQCBLTEN,RTRQIBLTEN,        &
                       ids, ide, jds, jde, kds, kde,            &
                       ims, ime, jms, jme, kms, kme,            &
                       its, ite, jts, jte, kts, kte             )
 
-   if (config_flags%cu_physics .gt. 0)                         &
+   if (config_flags%cu_physics .gt. 0)                         & !gmm & dic
       CALL phy_cu_ten(config_flags,rk_step,n_moist,n_scalar,   &
                       rt_tendf,ru_tendf,rv_tendf,              &
                       RUCUTEN,RVCUTEN,RTHCUTEN,                &
@@ -139,6 +154,9 @@ SUBROUTINE update_phy_ten(rph_tendf,rt_tendf,ru_tendf,rv_tendf,moist_tendf, &
                       RQICUTEN,RQSCUTEN,RQCNCUTEN,RQINCUTEN,   &
                       moist_tendf,                             &
                       scalar_tendf,adv_moist_cond,             &
+                      tracer_tendf,n_tracer,                   &
+                      RTRQVCUTEN,RTRQCCUTEN,RTRQRCUTEN,        &
+                      RTRQICUTEN,RTRQSCUTEN,                   &
                       ids, ide, jds, jde, kds, kde,            &
                       ims, ime, jms, jme, kms, kme,            &
                       its, ite, jts, jte, kts, kte             )
@@ -207,11 +225,13 @@ SUBROUTINE phy_ra_ten(config_flags,rt_tendf,RTHRATEN,            &
 END SUBROUTINE phy_ra_ten
 
 !=================================================================
-SUBROUTINE phy_bl_ten(config_flags,rk_step,n_moist,n_scalar,     &
+SUBROUTINE phy_bl_ten(config_flags,rk_step,n_moist,n_scalar,     & !gmm & dic
                       rt_tendf,ru_tendf,rv_tendf,moist_tendf,    &
                       scalar_tendf,adv_moist_cond,               &
+                      tracer_tendf,n_tracer,                     &
                       RTHBLTEN,RUBLTEN,RVBLTEN,                  & 
                       RQVBLTEN,RQCBLTEN,RQIBLTEN,RQNIBLTEN,      &
+                      RTRQVBLTEN,RTRQCBLTEN,RTRQIBLTEN,          &
                       ids, ide, jds, jde, kds, kde,              &
                       ims, ime, jms, jme, kms, kme,              &
                       its, ite, jts, jte, kts, kte               )
@@ -223,7 +243,7 @@ SUBROUTINE phy_bl_ten(config_flags,rk_step,n_moist,n_scalar,     &
    INTEGER , INTENT(IN)        ::  ids, ide, jds, jde, kds, kde, &
                                    ims, ime, jms, jme, kms, kme, &
                                    its, ite, jts, jte, kts, kte, &
-                                   n_moist, n_scalar, rk_step
+                                   n_moist, n_scalar, rk_step ,n_tracer !gmm & dic
 
    LOGICAL , INTENT(IN)     :: adv_moist_cond
 
@@ -233,6 +253,9 @@ SUBROUTINE phy_bl_ten(config_flags,rk_step,n_moist,n_scalar,     &
    REAL , DIMENSION(ims:ime, kms:kme, jms:jme, n_scalar),         &
           INTENT(INOUT)     ::                      scalar_tendf
 
+   REAL , DIMENSION(ims:ime, kms:kme, jms:jme, n_tracer),         & !gmm & dic
+          INTENT(INOUT)     ::                      tracer_tendf
+
    REAL, DIMENSION(ims:ime, kms:kme, jms:jme), INTENT(IN  ) ::   & 
                                                        RTHBLTEN, &
                                                         RUBLTEN, &
@@ -241,6 +264,11 @@ SUBROUTINE phy_bl_ten(config_flags,rk_step,n_moist,n_scalar,     &
                                                        RQCBLTEN, &
                                                        RQIBLTEN, &
                                                       RQNIBLTEN
+
+   REAL, DIMENSION(ims:ime, kms:kme, jms:jme), INTENT(IN  ) ::   & !gmm & dic
+                                                       RTRQVBLTEN, &
+                                                       RTRQCBLTEN, &
+                                                       RTRQIBLTEN
 
    REAL, DIMENSION(ims:ime, kms:kme, jms:jme), INTENT(INOUT)::   &
                                                        rt_tendf, &
@@ -291,6 +319,28 @@ SUBROUTINE phy_bl_ten(config_flags,rk_step,n_moist,n_scalar,     &
                 ids,ide, jds, jde, kds, kde,                     &
                 ims, ime, jms, jme, kms, kme,                    &
                 its, ite, jts, jte, kts, kte                     )
+
+        if (P_QV_TR .ge. PARAM_FIRST_SCALAR)                                           & !gmm & dic
+           CALL add_a2a(tracer_tendf(ims,kms,jms,P_QV_TR),RTRQVBLTEN,  &
+                config_flags,                                    &
+                ids,ide, jds, jde, kds, kde,                     &
+                ims, ime, jms, jme, kms, kme,                    &
+                its, ite, jts, jte, kts, kte                     )
+
+        if (P_QC_TR .ge. PARAM_FIRST_SCALAR)                                           & !gmm & dic
+           CALL add_a2a(tracer_tendf(ims,kms,jms,P_QC_TR),RTRQCBLTEN,  &
+                config_flags,                                    &
+                ids,ide, jds, jde, kds, kde,                     &
+                ims, ime, jms, jme, kms, kme,                    &
+                its, ite, jts, jte, kts, kte                     )
+
+        if (P_QI_TR .ge. PARAM_FIRST_SCALAR)                                           & !gmm & dic
+           CALL add_a2a(tracer_tendf(ims,kms,jms,P_QI_TR),RTRQIBLTEN,  &
+                config_flags,                                    &
+                ids,ide, jds, jde, kds, kde,                     &
+                ims, ime, jms, jme, kms, kme,                    &
+                its, ite, jts, jte, kts, kte                     )
+
 
        IF(.not. adv_moist_cond)THEN
 
@@ -999,13 +1049,16 @@ SUBROUTINE phy_bl_ten(config_flags,rk_step,n_moist,n_scalar,     &
 END SUBROUTINE phy_bl_ten
 
 !=================================================================
-SUBROUTINE phy_cu_ten(config_flags,rk_step,n_moist,n_scalar,     &
+SUBROUTINE phy_cu_ten(config_flags,rk_step,n_moist,n_scalar,     & !gmm & dic
                       rt_tendf,ru_tendf,rv_tendf,                &
                       RUCUTEN,RVCUTEN,RTHCUTEN,                  &
                       RQVCUTEN,RQCCUTEN,RQRCUTEN,                &
                       RQICUTEN,RQSCUTEN,RQCNCUTEN,RQINCUTEN,     &
                       moist_tendf,                               &
                       scalar_tendf,adv_moist_cond,               &
+                      tracer_tendf,n_tracer,                     &
+                      RTRQVCUTEN,RTRQCCUTEN,RTRQRCUTEN,          &
+                      RTRQICUTEN,RTRQSCUTEN,                     &
                       ids, ide, jds, jde, kds, kde,              &
                       ims, ime, jms, jme, kms, kme,              &
                       its, ite, jts, jte, kts, kte               )
@@ -1017,7 +1070,7 @@ SUBROUTINE phy_cu_ten(config_flags,rk_step,n_moist,n_scalar,     &
    INTEGER , INTENT(IN)        ::  ids, ide, jds, jde, kds, kde, &
                                    ims, ime, jms, jme, kms, kme, &
                                    its, ite, jts, jte, kts, kte, &
-                                   n_moist, n_scalar, rk_step
+                                   n_moist, n_scalar, rk_step ,n_tracer !gmm & dic
 
    LOGICAL , INTENT(IN)     :: adv_moist_cond
 
@@ -1026,6 +1079,9 @@ SUBROUTINE phy_cu_ten(config_flags,rk_step,n_moist,n_scalar,     &
 
    REAL , DIMENSION(ims:ime, kms:kme, jms:jme, n_scalar),         &
           INTENT(INOUT)     ::                      scalar_tendf
+
+   REAL , DIMENSION(ims:ime, kms:kme, jms:jme, n_tracer),         & !gmm & dic
+          INTENT(INOUT)     ::                      tracer_tendf
 
    REAL, DIMENSION(ims:ime, kms:kme, jms:jme), INTENT(IN  ) ::   &
                                                         RUCUTEN, &
@@ -1038,6 +1094,13 @@ SUBROUTINE phy_cu_ten(config_flags,rk_step,n_moist,n_scalar,     &
                                                        RQSCUTEN, &
                                                       RQCNCUTEN, &
                                                       RQINCUTEN
+
+   REAL, DIMENSION(ims:ime, kms:kme, jms:jme), INTENT(IN  ) ::   & !gmm & dic
+                                                       RTRQVCUTEN, &
+                                                       RTRQCCUTEN, &
+                                                       RTRQRCUTEN, &
+                                                       RTRQICUTEN, &
+                                                       RTRQSCUTEN
 
    REAL, DIMENSION(ims:ime, kms:kme, jms:jme), INTENT(INOUT) ::  &
                                                        rt_tendf, &
@@ -1174,6 +1237,41 @@ SUBROUTINE phy_cu_ten(config_flags,rk_step,n_moist,n_scalar,     &
 
         if (P_QS .ge. PARAM_FIRST_SCALAR)                                         &
         CALL add_a2a(moist_tendf(ims,kms,jms,P_QS),RQSCUTEN,     &
+                config_flags,                                    &
+                ids,ide, jds, jde, kds, kde,                     &
+                ims, ime, jms, jme, kms, kme,                    &
+                its, ite, jts, jte, kts, kte                     )
+
+        if (P_QV_TR .ge. PARAM_FIRST_SCALAR)                                      & ! gmm & dic
+        CALL add_a2a(tracer_tendf(ims,kms,jms,P_QV_TR),RTRQVCUTEN,     &
+                config_flags,                                    &
+                ids,ide, jds, jde, kds, kde,                     &
+                ims, ime, jms, jme, kms, kme,                    &
+                its, ite, jts, jte, kts, kte                     )
+
+        if (P_QC_TR .ge. PARAM_FIRST_SCALAR)                                      & ! gmm & dic
+        CALL add_a2a(tracer_tendf(ims,kms,jms,P_QC_TR),RTRQCCUTEN,     &
+                config_flags,                                    &
+                ids,ide, jds, jde, kds, kde,                     &
+                ims, ime, jms, jme, kms, kme,                    &
+                its, ite, jts, jte, kts, kte                     )
+
+        if (P_QR_TR .ge. PARAM_FIRST_SCALAR)                                      & ! gmm & dic
+        CALL add_a2a(tracer_tendf(ims,kms,jms,P_QR_TR),RTRQRCUTEN,     &
+                config_flags,                                    &
+                ids,ide, jds, jde, kds, kde,                     &
+                ims, ime, jms, jme, kms, kme,                    &
+                its, ite, jts, jte, kts, kte                     )
+
+        if (P_QI_TR .ge. PARAM_FIRST_SCALAR)                                      & ! gmm & dic
+        CALL add_a2a(tracer_tendf(ims,kms,jms,P_QI_TR),RTRQICUTEN,     &
+                config_flags,                                    &
+                ids,ide, jds, jde, kds, kde,                     &
+                ims, ime, jms, jme, kms, kme,                    &
+                its, ite, jts, jte, kts, kte                     )
+
+        if (P_QS_TR .ge. PARAM_FIRST_SCALAR)                                      & ! gmm & dic
+        CALL add_a2a(tracer_tendf(ims,kms,jms,P_QS_TR),RTRQSCUTEN,     &
                 config_flags,                                    &
                 ids,ide, jds, jde, kds, kde,                     &
                 ims, ime, jms, jme, kms, kme,                    &
@@ -2015,7 +2113,10 @@ END SUBROUTINE phy_fr_ten
 SUBROUTINE advance_ppt(RTHCUTEN,RQVCUTEN,RQCCUTEN,RQRCUTEN,           &
                      CLDFRA_CUP,                                      &     ! add LD 01/11/2012 !BSINGH -  Added for CuP
                      RQICUTEN,RQSCUTEN,                               &
+                     RTRQVCUTEN,RTRQCCUTEN,RTRQRCUTEN,                &        !gmm & dic
+                     RTRQICUTEN,RTRQSCUTEN,                           &        !gmm & dic
                      RAINC,RAINCV,RAINSH,PRATEC,PRATESH,  &
+                     TR_RAINC,TR_PRATEC,                    &       !gmm & dic
                      NCA, HTOP,HBOT,CUTOP,CUBOT,                      &
                      CUPPT, DT, config_flags,                         &
                      ids,ide, jds,jde, kds,kde,                       &
@@ -2048,11 +2149,22 @@ SUBROUTINE advance_ppt(RTHCUTEN,RQVCUTEN,RQCCUTEN,RQRCUTEN,           &
                                                        RQSCUTEN, &
                                                        CLDFRA_CUP        ! add LD 01/11/2012 !BSINGH - For CuP
 
+ !gmm & dic
+   REAL, DIMENSION( ims:ime, kms:kme, jms:jme ),                 &
+         INTENT(INOUT)  ::                                       &
+                                                     RTRQVCUTEN, &
+                                                     RTRQCCUTEN, &
+                                                     RTRQRCUTEN, &
+                                                     RTRQICUTEN, &
+                                                     RTRQSCUTEN
+
    REAL, DIMENSION( ims:ime , jms:jme ),                         &
           INTENT(INOUT) ::                                RAINC, &
+                                                       TR_RAINC, &    !gmm & dic
                                                          RAINSH, &
                                                          RAINCV, &
                                                          PRATEC, &
+                                                      TR_PRATEC, &    !gmm & dic
                                                         PRATESH, &
                                                             NCA, &
                                                            HTOP, &
@@ -2095,6 +2207,7 @@ SUBROUTINE advance_ppt(RTHCUTEN,RQVCUTEN,RQCCUTEN,RQRCUTEN,           &
    DO J = j_start,j_end
    DO i = i_start,i_end
       RAINC(I,J)  = RAINC(I,J) + PRATEC(I,J)*DT
+      TR_RAINC(I,J)  = TR_RAINC(I,J) + TR_PRATEC(I,J)*DT   !gmm & dic
       RAINSH(I,J) = RAINSH(I,J) + PRATESH(I,J)*DT
       CUPPT(I,J)  = CUPPT(I,J) + (PRATEC(I,J)+PRATESH(I,J))*DT/1000.
    ENDDO
@@ -2178,6 +2291,15 @@ SUBROUTINE advance_ppt(RTHCUTEN,RQVCUTEN,RQCCUTEN,RQRCUTEN,           &
                     RQRCUTEN(i,k,j)=0.
                     if (P_QI .ge. PARAM_FIRST_SCALAR) RQICUTEN(i,k,j)=0.
                     if (P_QS .ge. PARAM_FIRST_SCALAR) RQSCUTEN(i,k,j)=0.
+
+! gmm & dic: tracers
+                    RTRQVCUTEN(i,k,j)=0.
+                    RTRQCCUTEN(i,k,j)=0.
+                    RTRQRCUTEN(i,k,j)=0.
+                    if (P_QI_TR .ge. PARAM_FIRST_SCALAR) RTRQICUTEN(i,k,j)=0.
+                    if (P_QS_TR .ge. PARAM_FIRST_SCALAR) RTRQSCUTEN(i,k,j)=0.
+! gmm & dic
+
                  ENDDO
               ENDIF
 

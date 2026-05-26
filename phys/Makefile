@@ -33,6 +33,7 @@ MODULES = \
 	module_data_cam_mam_asect.o \
 	module_cam_infnan.o \
 	$(PHYS_PLUS) \
+        module_bl_ysu_tr.o \
 	module_bl_ysu.o \
 	module_bl_shinhong.o \
 	module_bl_mrf.o \
@@ -63,6 +64,7 @@ MODULES = \
 	module_cu_g3.o \
 	module_cu_kf.o  \
 	module_cu_bmj.o \
+        module_cu_kfeta_tr.o \
 	module_cu_kfeta.o \
 	module_cu_mskf.o \
 	module_cu_tiedtke.o\
@@ -86,6 +88,7 @@ MODULES = \
 	module_mp_sbu_ylin.o  \
 	module_mp_wsm3.o \
 	module_mp_wsm5.o \
+        module_mp_wsm6_tr.o \
 	module_mp_wsm6.o \
 	module_mp_wsm7.o \
 	module_mp_etanew.o \
