@@ -17,7 +17,7 @@ CONTAINS
                  IDVEG, IOPT_CRS,  IOPT_BTR, IOPT_RUN, IOPT_SFC, IOPT_FRZ,  & ! IN : User options
               IOPT_INF, IOPT_RAD,  IOPT_ALB, IOPT_SNF,IOPT_TBOT, IOPT_STC,  & ! IN : User options
               IOPT_GLA, IOPT_RSF, IOPT_SOIL,IOPT_PEDO,IOPT_CROP, IOPT_IRR,  & ! IN : User options
-             IOPT_IRRM,                                                     & ! IN : User options                 
+             IOPT_IRRM, IOPT_INFDV, IOPT_TDRN,soiltstep,                    & ! IN : User options                 
               IZ0TLND, SF_URBAN_PHYSICS,                                    & ! IN : User options
 	      SOILCOMP,  SOILCL1,  SOILCL2,   SOILCL3,  SOILCL4,            & ! IN : User options
                    T3D,     QV3D,     U_PHY,    V_PHY,   SWDOWN,     SWDDIR,&
@@ -38,6 +38,7 @@ CONTAINS
 	        WOODXY, STBLCPXY, FASTCPXY,    XLAIXY,   XSAIXY,   TAUSSXY, & ! IN/OUT Noah MP only
 	       SMOISEQ, SMCWTDXY,DEEPRECHXY,   RECHXY,  GRAINXY,    GDDXY,PGSXY,  & ! IN/OUT Noah MP only
                GECROS_STATE,                                                & ! IN/OUT gecros model
+               QTDRAIN,   TD_FRACTION,                                      & ! IN/OUT tile drainage
 	        T2MVXY,   T2MBXY,    Q2MVXY,   Q2MBXY,                      & ! OUT Noah MP only
 	        TRADXY,    NEEXY,    GPPXY,     NPPXY,   FVEGXY,   RUNSFXY, & ! OUT Noah MP only
 	       RUNSBXY,   ECANXY,   EDIRXY,   ETRANXY,    FSAXY,    FIRAXY, & ! OUT Noah MP only
@@ -46,13 +47,24 @@ CONTAINS
 		 SHGXY,    SHCXY,    SHBXY,     EVGXY,    EVBXY,     GHVXY, & ! OUT Noah MP only
 		 GHBXY,    IRGXY,    IRCXY,     IRBXY,     TRXY,     EVCXY, & ! OUT Noah MP only
               CHLEAFXY,   CHUCXY,   CHV2XY,    CHB2XY, RS,                  & ! OUT Noah MP only
+               QINTSXY   ,QINTRXY   ,QDRIPSXY   ,&
+               QDRIPRXY  ,QTHROSXY  ,QTHRORXY   ,&
+               QSNSUBXY  ,QSNFROXY  ,QSUBCXY    ,&
+               QFROCXY   ,QEVACXY   ,QDEWCXY    ,QFRZCXY   ,QMELTCXY   ,&
+               QSNBOTXY  ,QMELTXY   ,PONDINGXY ,PAHXY      ,PAHGXY, PAHVXY, PAHBXY,&
+               FPICEXY,RAINLSM,SNOWLSM,FORCTLSM ,FORCQLSM,FORCPLSM,FORCZLSM,FORCWLSM,&
+               ACC_SSOILXY, ACC_QINSURXY, ACC_QSEVAXY, ACC_ETRANIXY, EFLXBXY, &
+               SOILENERGY, SNOWENERGY, CANHSXY, &
+               ACC_DWATERXY, ACC_PRCPXY, ACC_ECANXY, ACC_ETRANXY, ACC_EDIRXY, &
 !                 BEXP_3D,SMCDRY_3D,SMCWLT_3D,SMCREF_3D,SMCMAX_3D,          & ! placeholders to activate 3D soil
 !		 DKSAT_3D,DWSAT_3D,PSISAT_3D,QUARTZ_3D,                     &
 !		 REFDK_2D,REFKDT_2D,                                        &
-!                IRR_FRAC_2D,IRR_HAR_2D,IRR_LAI_2D,IRR_MAD_2D,FILOSS_2D,      &
-!                SPRIR_RATE_2D,MICIR_RATE_2D,FIRTFAC_2D,IR_RAIN_2D,           &
+!                IRR_FRAC_2D,IRR_HAR_2D,IRR_LAI_2D,IRR_MAD_2D,FILOSS_2D,    &
+!                SPRIR_RATE_2D,MICIR_RATE_2D,FIRTFAC_2D,IR_RAIN_2D,         &
+!                BVIC_2D,AXAJ_2D,BXAJ_2D,XXAJ_2D,BDVIC_2D,GDVIC_2D,BBVIC_2D,&
+!              KLAT_FAC,TDSMC_FAC,TD_DC,TD_DCOEF,TD_DDRAIN,TD_RADI,TD_SPAC, &
 #ifdef WRF_HYDRO
-               sfcheadrt,INFXSRT,soldrain,                                  &
+               sfcheadrt,INFXSRT,soldrain,qtiledrain,ZWATBLE2D,             &
 #endif
                ids,ide,  jds,jde,  kds,kde,                    &
                ims,ime,  jms,jme,  kms,kme,                    &
@@ -112,9 +124,12 @@ CONTAINS
     INTEGER,                                         INTENT(IN   ) ::  IOPT_CROP ! crop model option (0->none; 1->Liu et al.; 2->Gecros)
     INTEGER,                                         INTENT(IN   ) ::  IOPT_IRR  ! irrigation scheme (0->none; >1 irrigation scheme ON)
     INTEGER,                                         INTENT(IN   ) ::  IOPT_IRRM ! irrigation method
+    INTEGER,                                         INTENT(IN   ) ::  IOPT_INFDV! infiltration options for dynamic VIC infiltration (1->Philip; 2-> Green-Ampt;3->Smith-Parlange)
+    INTEGER,                                         INTENT(IN   ) ::  IOPT_TDRN ! tile drainage (0-> no tile drainage; 1-> simple tile drainage;2->Hooghoudt's)
+    REAL,                                            INTENT(IN   ) ::  soiltstep ! soil timestep (s), default:0->same as main model timestep
     INTEGER,                                         INTENT(IN   ) ::  IZ0TLND   ! option of Chen adjustment of Czil (not used)
     INTEGER,                                         INTENT(IN   ) ::  sf_urban_physics   ! urban physics option
-    REAL,    DIMENSION( ims:ime,       8, jms:jme ), INTENT(IN   ) ::  SOILCOMP  ! soil sand and clay percentage
+    REAL,    DIMENSION( ims:ime, nsoil*2, jms:jme ), INTENT(IN   ) ::  SOILCOMP  ! soil sand and clay percentage
     REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(IN   ) ::  SOILCL1   ! soil texture in layer 1
     REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(IN   ) ::  SOILCL2   ! soil texture in layer 2
     REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(IN   ) ::  SOILCL3   ! soil texture in layer 3
@@ -149,10 +164,14 @@ CONTAINS
  INTEGER,    DIMENSION( ims:ime,          jms:jme ), INTENT(INOUT) ::  PGSXY
 
 ! gecros model
-    REAL,    DIMENSION( ims:ime,       60,jms:jme ), INTENT(INOUT) :: gecros_state !  gecros crop
+    REAL,    DIMENSION( ims:ime,       60,jms:jme ), INTENT(INOUT) ::  gecros_state !  gecros crop
+
+!Tile drain variables    
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(INOUT) ::  QTDRAIN  
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(IN)    ::  TD_FRACTION
 
 #ifdef WRF_HYDRO
-    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(INOUT) ::  sfcheadrt,INFXSRT,soldrain   ! for WRF-Hydro
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(INOUT) ::  sfcheadrt,INFXSRT,soldrain,qtiledrain,ZWATBLE2D   ! for WRF-Hydro
 #endif
 ! placeholders for 3D soil
 !    REAL,    DIMENSION( ims:ime, 1:nsoil, jms:jme ), INTENT(IN) ::  BEXP_3D   ! C-H B exponent
@@ -166,6 +185,13 @@ CONTAINS
 !    REAL,    DIMENSION( ims:ime, 1:nsoil, jms:jme ), INTENT(IN) ::  QUARTZ_3D ! Soil quartz content
 !    REAL,    DIMENSION( ims:ime, jms:jme ), INTENT(IN)          ::  REFDK_2D  ! Reference Soil Conductivity
 !    REAL,    DIMENSION( ims:ime, jms:jme ), INTENT(IN)          ::  REFKDT_2D ! Soil Infiltration Parameter
+!    REAL,    DIMENSION( ims:ime, jms:jme ), INTENT(IN)          ::  BVIC_2D   ! VIC model infiltration parameter [-] for opt_run=6
+!    REAL,    DIMENSION( ims:ime, jms:jme ), INTENT(IN)          ::  AXAJ_2D   ! Xinanjiang: Tension water distribution inflection parameter [-] for opt_run=7
+!    REAL,    DIMENSION( ims:ime, jms:jme ), INTENT(IN)          ::  BXAJ_2D   ! Xinanjiang: Tension water distribution shape parameter [-] for opt_run=7
+!    REAL,    DIMENSION( ims:ime, jms:jme ), INTENT(IN)          ::  XXAJ_2D   ! Xinanjiang: Free water distribution shape parameter [-] for opt_run=7
+!    REAL,    DIMENSION( ims:ime, jms:jme ), INTENT(IN)          ::  BDVIC_2D  ! VIC model infiltration parameter [-]  
+!    REAL,    DIMENSION( ims:ime, jms:jme ), INTENT(IN)          ::  GDVIC_2D  ! Mean Capillary Drive (m) for infiltration models
+!    REAL,    DIMENSION( ims:ime, jms:jme ), INTENT(IN)          ::  BBVIC_2D  ! DVIC heterogeniety paramater [-]
 
 ! placeholders for 2D irrigation parameters
 !    REAL,    DIMENSION( ims:ime, jms:jme ), INTENT(IN)          ::  IRR_FRAC_2D   ! irrigation Fraction
@@ -177,6 +203,15 @@ CONTAINS
 !    REAL,    DIMENSION( ims:ime, jms:jme ), INTENT(IN)          ::  MICIR_RATE_2D ! mm/h, micro irrigation rate
 !    REAL,    DIMENSION( ims:ime, jms:jme ), INTENT(IN)          ::  FIRTFAC_2D    ! flood application rate factor
 !    REAL,    DIMENSION( ims:ime, jms:jme ), INTENT(IN)          ::  IR_RAIN_2D    ! maximum precipitation to stop irrigation trigger
+
+! placeholders for 2D tile drainage parameters
+!    REAL,    DIMENSION( ims:ime, jms:jme ), INTENT(IN)          ::  KLAT_FAC   ! factor multiplier to hydraulic conductivity
+!    REAL,    DIMENSION( ims:ime, jms:jme ), INTENT(IN)          ::  TDSMC_FAC  ! factor multiplier to field capacity
+!    REAL,    DIMENSION( ims:ime, jms:jme ), INTENT(IN)          ::  TD_DC      ! drainage coefficient for simple
+!    REAL,    DIMENSION( ims:ime, jms:jme ), INTENT(IN)          ::  TD_DCOEF   ! drainge coefficient for Hooghoudt 
+!    REAL,    DIMENSION( ims:ime, jms:jme ), INTENT(IN)          ::  TD_DDRAIN  ! depth of drain
+!    REAL,    DIMENSION( ims:ime, jms:jme ), INTENT(IN)          ::  TD_RADI    ! tile radius
+!    REAL,    DIMENSION( ims:ime, jms:jme ), INTENT(IN)          ::  TD_SPAC    ! tile spacing
 
 ! INOUT (with generic LSM equivalent)
 
@@ -197,7 +232,7 @@ CONTAINS
     REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(INOUT) ::  SNOW      ! snow water equivalent [mm]
     REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(INOUT) ::  SNOWH     ! physical snow depth [m]
     REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(INOUT) ::  CANWAT    ! total canopy water + ice [mm]
-    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(INOUT) ::  ACSNOM    ! accumulated snow melt leaving pack
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(INOUT) ::  ACSNOM    ! accumulated snow melt (mm)
     REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(INOUT) ::  ACSNOW    ! accumulated snow on grid
     REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(INOUT) ::  EMISS     ! surface bulk emissivity
     REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(INOUT) ::  QSFC      ! bulk surface specific humidity
@@ -252,8 +287,8 @@ CONTAINS
     REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  GPPXY     ! gross primary assimilation [g/m2/s C]
     REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  NPPXY     ! net primary productivity [g/m2/s C]
     REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  FVEGXY    ! Noah-MP vegetation fraction [-]
-    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  RUNSFXY   ! surface runoff [mm/s]
-    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  RUNSBXY   ! subsurface runoff [mm/s]
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  RUNSFXY   ! surface runoff [mm] per soil timestep
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  RUNSBXY   ! subsurface runoff [mm] per soil timestep
     REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  ECANXY    ! evaporation of intercepted water (mm/s)
     REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  EDIRXY    ! soil surface evaporation rate (mm/s]
     REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  ETRANXY   ! transpiration rate (mm/s)
@@ -286,7 +321,51 @@ CONTAINS
     REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  CHLEAFXY  ! leaf exchange coefficient 
     REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  CHUCXY    ! under canopy exchange coefficient 
     REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  CHV2XY    ! veg 2m exchange coefficient 
-    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  CHB2XY    ! bare 2m exchange coefficient 
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  CHB2XY    ! bare 2m exchange coefficient
+! additional output variables
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  PAHXY     ! precipitation advected heat 
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  PAHGXY    ! precipitation advected heat 
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  PAHBXY    ! precipitation advected heat 
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  PAHVXY    ! precipitation advected heat 
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  QINTSXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  QINTRXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  QDRIPSXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  QDRIPRXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  QTHROSXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  QTHRORXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  QSNSUBXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  QSNFROXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  QSUBCXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  QFROCXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  QEVACXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  QDEWCXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  QFRZCXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  QMELTCXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  QSNBOTXY  !total liquid water (snowmelt + rain through pack)out of snowpack bottom [mm/s]
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  QMELTXY   !snowmelt due to phase change (mm/s)
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  PONDINGXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  FPICEXY    !fraction of ice in precip
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  RAINLSM     !rain rate                   (mm/s)  AJN
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  SNOWLSM     !liquid equivalent snow rate (mm/s)  AJN
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  FORCTLSM
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  FORCQLSM
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  FORCPLSM
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  FORCZLSM
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  FORCWLSM
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(INOUT) ::  ACC_SSOILXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(INOUT) ::  ACC_QINSURXY  ! m/s * soil_dt/main_dt
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(INOUT) ::  ACC_QSEVAXY   ! m/s * soil_dt/main_dt
+    REAL,    DIMENSION( ims:ime, 1:NSOIL, jms:jme ), INTENT(INOUT) ::  ACC_ETRANIXY  ! m/s * soil_dt/main_dt
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  EFLXBXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  SOILENERGY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  SNOWENERGY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(OUT  ) ::  CANHSXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(INOUT) ::  ACC_DWATERXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(INOUT) ::  ACC_PRCPXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(INOUT) ::  ACC_ECANXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(INOUT) ::  ACC_ETRANXY
+    REAL,    DIMENSION( ims:ime,          jms:jme ), INTENT(INOUT) ::  ACC_EDIRXY
+ 
     INTEGER,  INTENT(IN   )   ::     ids,ide, jds,jde, kds,kde,  &  ! d -> domain
          &                           ims,ime, jms,jme, kms,kme,  &  ! m -> memory
          &                           its,ite, jts,jte, kts,kte      ! t -> tile
@@ -348,14 +427,14 @@ CONTAINS
     REAL                                :: LWDN         ! longwave down at surface [W m-2]
     REAL                                :: P_ML         ! pressure, valid at interface [Pa]
     REAL                                :: PSFC         ! surface pressure [Pa]
-    REAL                                :: PRCP         ! total precipitation entering  [mm]         ! MB/AN : v3.7
-    REAL                                :: PRCPCONV     ! convective precipitation entering  [mm]    ! MB/AN : v3.7
-    REAL                                :: PRCPNONC     ! non-convective precipitation entering [mm] ! MB/AN : v3.7
-    REAL                                :: PRCPSHCV     ! shallow convective precip entering  [mm]   ! MB/AN : v3.7
-    REAL                                :: PRCPSNOW     ! snow entering land model [mm]              ! MB/AN : v3.7
-    REAL                                :: PRCPGRPL     ! graupel entering land model [mm]           ! MB/AN : v3.7
-    REAL                                :: PRCPHAIL     ! hail entering land model [mm]              ! MB/AN : v3.7
-    REAL                                :: PRCPOTHR     ! other precip, e.g. fog [mm]                ! MB/AN : v3.7
+    REAL                                :: PRCP         ! total precipitation entering  [mm/s]         ! MB/AN : v3.7
+    REAL                                :: PRCPCONV     ! convective precipitation entering  [mm/s]    ! MB/AN : v3.7
+    REAL                                :: PRCPNONC     ! non-convective precipitation entering [mm/s] ! MB/AN : v3.7
+    REAL                                :: PRCPSHCV     ! shallow convective precip entering  [mm/s]   ! MB/AN : v3.7
+    REAL                                :: PRCPSNOW     ! snow entering land model [mm/s]              ! MB/AN : v3.7
+    REAL                                :: PRCPGRPL     ! graupel entering land model [mm/s]           ! MB/AN : v3.7
+    REAL                                :: PRCPHAIL     ! hail entering land model [mm/s]              ! MB/AN : v3.7
+    REAL                                :: PRCPOTHR     ! other precip, e.g. fog [mm/s]                ! MB/AN : v3.7
 
 ! INOUT (with generic LSM equivalent)
 
@@ -411,6 +490,13 @@ CONTAINS
     REAL                                :: PSAI         ! stem area index
     REAL                                :: TAUSS        ! non-dimensional snow age
 
+! tile drainage
+    REAL                                :: QTLDRN       ! tile drainage (mm)    
+    REAL                                :: TDFRACMP     ! tile drainage map
+#ifdef WRF_HYDRO
+    REAL                                :: WATBLED      ! water table depth for tile drainage
+#endif
+
 ! OUT (with no Noah LSM equivalent)
 
     REAL                                :: Z0WRF        ! combined z0 sent to coupled model
@@ -423,8 +509,8 @@ CONTAINS
     REAL                                :: GPP          ! gross primary assimilation [g/m2/s C]
     REAL                                :: NPP          ! net primary productivity [g/m2/s C]
     REAL                                :: FVEGMP       ! greenness vegetation fraction [-]
-    REAL                                :: RUNSF        ! surface runoff [mm/s]
-    REAL                                :: RUNSB        ! subsurface runoff [mm/s]
+    REAL                                :: RUNSF        ! surface runoff [mm] per soil timestep
+    REAL                                :: RUNSB        ! subsurface runoff [mm] per soil timestep
     REAL                                :: ECAN         ! evaporation of intercepted water (mm/s)
     REAL                                :: ETRAN        ! transpiration rate (mm/s)
     REAL                                :: ESOIL        ! soil surface evaporation rate (mm/s]
@@ -462,19 +548,49 @@ CONTAINS
     REAL                                :: CHLEAF       ! leaf exchange coefficient 
     REAL                                :: CHUC         ! under canopy exchange coefficient 
     REAL                                :: CHV2         ! veg 2m exchange coefficient 
-    REAL                                :: CHB2         ! bare 2m exchange coefficient 
-  REAL   :: PAHV    !precipitation advected heat - vegetation net (W/m2)
-  REAL   :: PAHG    !precipitation advected heat - under canopy net (W/m2)
-  REAL   :: PAHB    !precipitation advected heat - bare ground net (W/m2)
-  REAL   :: PAH     !precipitation advected heat - total (W/m2)
+    REAL                                :: CHB2         ! bare 2m exchange coefficient
+    REAL                                :: QINTS
+    REAL                                :: QINTR
+    REAL                                :: QDRIPS
+    REAL                                :: QDRIPR
+    REAL                                :: QTHROS
+    REAL                                :: QTHROR
+    REAL                                :: QSNSUB
+    REAL                                :: QSNFRO
+    REAL                                :: QEVAC
+    REAL                                :: QDEWC
+    REAL                                :: QSUBC
+    REAL                                :: QFROC
+    REAL                                :: QFRZC
+    REAL                                :: QMELTC 
+    REAL                                :: PAHV    !precipitation advected heat - vegetation net (W/m2)
+    REAL                                :: PAHG    !precipitation advected heat - under canopy net (W/m2)
+    REAL                                :: PAHB    !precipitation advected heat - bare ground net (W/m2)
+    REAL                                :: PAH     !precipitation advected heat - total (W/m2)
+    REAL                                :: RAININ  !rain rate                   (mm/s) 
+    REAL                                :: SNOWIN  !liquid equivalent snow rate (mm/s) 
+    REAL                                :: ACC_SSOIL
+    REAL                                :: ACC_QINSUR   !m/s * soil_dt/main_dt
+    REAL                                :: ACC_QSEVA    !m/s * soil_dt/main_dt
+    REAL, DIMENSION( 1:NSOIL)           :: ACC_ETRANI   !transpiration rate (m/s * soil_dt/main_dt) [+]
+    REAL                                :: EFLXB
+    REAL                                :: XMF
+    REAL, DIMENSION( -2:NSOIL )         :: HCPCT
+    REAL                                :: DZSNSO
+    REAL                                :: CANHS   ! canopy heat storage change (w/m2)
+    REAL                                :: ACC_DWATER
+    REAL                                :: ACC_PRCP
+    REAL                                :: ACC_ECAN
+    REAL                                :: ACC_ETRAN
+    REAL                                :: ACC_EDIR
 
 ! Intermediate terms
-
     REAL                                :: FPICE        ! snow fraction of precip
     REAL                                :: FCEV         ! canopy evaporation heat (w/m2) [+ to atm]
     REAL                                :: FGEV         ! ground evaporation heat (w/m2) [+ to atm]
     REAL                                :: FCTR         ! transpiration heat flux (w/m2) [+ to atm]
-    REAL                                :: QSNBOT       ! snowmelt out bottom of pack [mm/s]
+    REAL                                :: QSNBOT       ! total liquid water (snowmelt + rain through pack)out of snowpack bottom [mm/s]
+    REAL                                :: QMELT        ! snowmelt due to phase change (mm/s)
     REAL                                :: PONDING      ! snowmelt with no pack [mm]
     REAL                                :: PONDING1     ! snowmelt with no pack [mm]
     REAL                                :: PONDING2     ! snowmelt with no pack [mm]
@@ -522,10 +638,42 @@ CONTAINS
 ! ----------------------------------------------------------------------
 
     CALL NOAHMP_OPTIONS(IDVEG  ,IOPT_CRS  ,IOPT_BTR  ,IOPT_RUN  ,IOPT_SFC  ,IOPT_FRZ , &
-                     IOPT_INF  ,IOPT_RAD  ,IOPT_ALB  ,IOPT_SNF  ,IOPT_TBOT, IOPT_STC , &
-		     IOPT_RSF  ,IOPT_SOIL ,IOPT_PEDO ,IOPT_CROP ,IOPT_IRR  ,IOPT_IRRM)
+                IOPT_INF  ,IOPT_RAD  ,IOPT_ALB  ,IOPT_SNF  ,IOPT_TBOT, IOPT_STC  ,     &
+		IOPT_RSF  ,IOPT_SOIL ,IOPT_PEDO ,IOPT_CROP ,IOPT_IRR , IOPT_IRRM ,     &
+                IOPT_INFDV,IOPT_TDRN )
 
     IPRINT    =  .false.                     ! debug printout
+
+! for using soil update timestep difference from noahmp main timestep
+    soil_update_steps = nint(soiltstep/DT)  ! 3600 = 1 hour
+    soil_update_steps = max(soil_update_steps,1)
+    if ( soil_update_steps == 1 ) then
+      ACC_SSOILXY  = 0.0
+      ACC_QINSURXY = 0.0
+      ACC_QSEVAXY  = 0.0
+      ACC_ETRANIXY = 0.0
+      ACC_DWATERXY = 0.0
+      ACC_PRCPXY   = 0.0
+      ACC_ECANXY   = 0.0
+      ACC_ETRANXY  = 0.0
+      ACC_EDIRXY   = 0.0
+    end if
+    if ( soil_update_steps > 1 ) then
+     if ( mod(itimestep,soil_update_steps) == 1 ) then
+      ACC_SSOILXY  = 0.0
+      ACC_QINSURXY = 0.0
+      ACC_QSEVAXY  = 0.0
+      ACC_ETRANIXY = 0.0
+      ACC_DWATERXY = 0.0
+      ACC_PRCPXY   = 0.0
+      ACC_ECANXY   = 0.0
+      ACC_ETRANXY  = 0.0
+      ACC_EDIRXY   = 0.0
+     end if
+    end if
+
+    calculate_soil = mod(itimestep,soil_update_steps) == 0
+! end soil timestep
 
     YEARLEN = 365                            ! find length of year for phenology (also S Hemisphere)
     if (mod(YR,4) == 0) then
@@ -693,6 +841,22 @@ CONTAINS
        SMCWTD                = SMCWTDXY(I,J)
        RECH                  = 0.
        DEEPRECH              = 0.  
+       ACC_SSOIL             = ACC_SSOILXY (I,J)                 ! surface heat flux
+       ACC_QSEVA             = ACC_QSEVAXY (I,J)
+       ACC_QINSUR            = ACC_QINSURXY(I,J)
+       ACC_ETRANI            = ACC_ETRANIXY(I,:,J)
+       ACC_DWATER            = ACC_DWATERXY(I,J)
+       ACC_PRCP              = ACC_PRCPXY  (I,J)
+       ACC_ECAN              = ACC_ECANXY  (I,J)
+       ACC_ETRAN             = ACC_ETRANXY (I,J)
+       ACC_EDIR              = ACC_EDIRXY  (I,J)
+
+! tile drainage
+       QTLDRN                = 0.                           ! tile drainage (mm)
+       TDFRACMP              = TD_FRACTION(I,J)             ! tile drainage map
+#ifdef WRF_HYDRO
+       WATBLED               = ZWATBLE2D (I,J)              ! water table depth for tile drainage
+#endif
 
 ! irrigation vars
        IRRFRA                = IRFRACT(I,J)    ! irrigation fraction
@@ -777,6 +941,15 @@ CONTAINS
 !       parameters%refdk  = REFDK_2D (I,J)         ! Reference Soil Conductivity
 !       parameters%refkdt = REFKDT_2D(I,J)         ! Soil Infiltration Parameter
 
+! placeholders for 2D additional runoff parameters
+!       parameters%BVIC   = BVIC_2D(I,J)           ! VIC model infiltration parameter [-]
+!       parameters%axaj   = AXAJ_2D(I,J)           ! Xinanjiang: Tension water distribution inflection parameter [-]
+!       parameters%bxaj   = BXAJ_2D(I,J)           ! Xinanjiang: Tension water distribution shape parameter [-]
+!       parameters%xxaj   = XXAJ_2D(I,J)           ! Xinanjiang: Free water distribution shape parameter [-]
+!       parameters%BDVIC  = BDVIC_2D(I,J)          ! VIC model infiltration parameter [-]
+!       parameters%GDVIC  = GDVIC_2D(I,J)          ! Mean Capillary Drive for infiltration models [m]
+!       parameters%BBVIC  = BBVIC_2D(I,J)          ! DVIC heterogeniety parameter for infiltraton [-]
+
 ! placeholders for 2D irrigation params
 !       parameters%IRR_FRAC   = IRR_FRAC_2D(I,J)   ! irrigation Fraction
 !       parameters%IRR_HAR    = IRR_HAR_2D(I,J)    ! number of days before harvest date to stop irrigation 
@@ -788,12 +961,22 @@ CONTAINS
 !       parameters%FIRTFAC    = FIRTFAC_2D(I,J)    ! flood application rate factor
 !       parameters%IR_RAIN    = IR_RAIN_2D(I,J)    ! maximum precipitation to stop irrigation trigger
 
-       CALL TRANSFER_MP_PARAMETERS(VEGTYP,SOILTYP,SLOPETYP,SOILCOLOR,CROPTYPE,parameters)
+! placeholders for 2D tile drainage parameters
+!       parameters%klat_fac  = KLAT_FAC (I,J)      ! factor multiplier to hydraulic conductivity
+!       parameters%tdsmc_fac = TDSMC_FAC(I,J)      ! factor multiplier to field capacity
+!       parameters%td_dc     = TD_DC    (I,J)      ! drainage coefficient for simple
+!       parameters%td_dcoef  = TD_DCOEF (I,J)      ! drainge coefficient for Hooghoudt 
+!       parameters%td_ddrain = TD_DDRAIN(I,J)      ! depth of drain
+!       parameters%td_radi   = TD_RADI  (I,J)      ! tile radius
+!       parameters%td_spac   = TD_SPAC  (I,J)      ! tile spacing
+
+
+       CALL TRANSFER_MP_PARAMETERS(NSOIL,VEGTYP,SOILTYP,SLOPETYP,SOILCOLOR,CROPTYPE,parameters)
        
        if(iopt_soil == 3 .and. .not. parameters%urban_flag) then
          
-	sand = 0.01 * soilcomp(i,1:4,j)
-	clay = 0.01 * soilcomp(i,5:8,j)
+	sand = 0.01 * soilcomp(i,1:nsoil,j)
+	clay = 0.01 * soilcomp(i,(nsoil+1):(nsoil*2),j)
         orgm = 0.0
 
         if(opt_pedo == 1) call pedotransfer_sr2006(nsoil,sand,clay,orgm,parameters)
@@ -814,7 +997,7 @@ CONTAINS
 	 parameters%GDDS5  = SEASON_GDD(I,J) / 1770.0 * parameters%GDDS5
        end if
 
-       if(iopt_irr == 2) then ! based on planting and harvesting dates.
+       if(iopt_irr == 2) then
          parameters%PLTDAY = PLANTING(I,J)
          parameters%HSDAY  = HARVEST (I,J)
        end if
@@ -872,7 +1055,7 @@ CONTAINS
                                 FSA,     FSR,    FIRA,     FSH,    FGEV,   SSOIL, & ! OUT : 
                                TRAD,   ESOIL,   RUNSF,   RUNSB,     SAG,    SALB, & ! OUT :
                               QSNBOT,PONDING,PONDING1,PONDING2,    T2MB,    Q2MB, & ! OUT :
-			      EMISSI,  FPICE,    CHB2 &                             ! OUT :
+			      EMISSI,  FPICE,    CHB2,   QMELT,   HCPCT            & ! OUT :
 #ifdef WRF_HYDRO
                               , sfcheadrt(i,j)                                      &
 #endif
@@ -894,6 +1077,7 @@ CONTAINS
          RTMASS = undefined_value 
          STMASS = undefined_value 
          WOOD   = undefined_value 
+         QTLDRN = undefined_value
          GRAIN  = undefined_value
          GDD    = undefined_value
          STBLCP = undefined_value 
@@ -906,11 +1090,11 @@ CONTAINS
          GPP    = undefined_value 
          NPP    = undefined_value 
          FVEGMP = 0.0 
-         ECAN   = undefined_value 
-         ETRAN  = undefined_value 
+         ECAN   = 0.0 
+         ETRAN  = 0.0
          APAR   = undefined_value 
          PSN    = undefined_value 
-         SAV    = undefined_value 
+         SAV    = 0.0 
          RSSUN  = undefined_value 
          RSSHA  = undefined_value 
          RB     = undefined_value
@@ -922,28 +1106,52 @@ CONTAINS
          TGV    = undefined_value
          CHV    = undefined_value 
          CHB    = CH 
-         IRC    = undefined_value 
-         IRG    = undefined_value 
-         SHC    = undefined_value 
-         SHG    = undefined_value 
-         EVG    = undefined_value 
-         GHV    = undefined_value 
+         IRC    = 0.0
+         IRG    = 0.0
+         SHC    = 0.0 
+         SHG    = 0.0
+         EVG    = 0.0
+         GHV    = 0.0
+         CANHS  = 0.0
          IRB    = FIRA
          SHB    = FSH
          EVB    = FGEV
          GHB    = SSOIL
-         TR     = undefined_value 
-         EVC    = undefined_value 
+         TR     = 0.0
+         EVC    = 0.0
+         PAH    = 0.0
+         PAHG   = 0.0
+         PAHB   = 0.0
+         PAHV   = 0.0
          CHLEAF = undefined_value 
          CHUC   = undefined_value 
          CHV2   = undefined_value 
-         FCEV   = undefined_value 
-         FCTR   = undefined_value        
+         FCEV   = 0.0
+         FCTR   = 0.0
          Z0WRF  = 0.002
          QFX(I,J) = ESOIL
          LH (I,J) = FGEV
-
-
+         QINTS  = 0.0
+         QINTR  = 0.0
+         QDRIPS = 0.0
+         QDRIPR = 0.0
+         QTHROS = PRCP * FPICE
+         QTHROR = PRCP * (1.0 - FPICE)
+         QSNSUB = MAX( ESOIL, 0.)
+         QSNFRO = ABS( MIN(ESOIL, 0.))
+         QSUBC = 0.0
+         QFROC = 0.0
+         QFRZC = 0.0
+         QMELTC = 0.0
+         QEVAC = 0.0
+         QDEWC = 0.0
+         RAININ = PRCP * (1.0 - FPICE)
+         SNOWIN = PRCP * FPICE
+         CANICE = 0.0
+         CANLIQ = 0.0
+         QTLDRN = 0.0
+         RUNSF  = RUNSF * dt
+         RUNSB  = RUNSB * dt
     ELSE
          ICE=0                              ! Neither sea ice or land ice.
          CALL NOAHMP_SFLX (parameters, &
@@ -967,7 +1175,8 @@ CONTAINS
             GRAIN   , GDD     , PGS     ,                               & ! IN/OUT 
             SMCWTD  ,DEEPRECH , RECH    ,                               & ! IN/OUT :
             GECROS1D,                                                   & ! IN/OUT :
-            Z0WRF   ,                                                   &
+            QTLDRN  , TDFRACMP,                                         & ! IN/OUT : tile drainage
+            Z0WRF   ,                                                   & ! OUT :
             IRCNTSI , IRCNTMI , IRCNTFI , IRAMTSI , IRAMTMI , IRAMTFI , & ! IN/OUT : Irrigation: vars
             IRSIRATE, IRMIRATE, IRFIRATE, FIRR    , EIRR    ,           & ! IN/OUT : Irrigation: vars
             FSA     , FSR     , FIRA    , FSH     , SSOIL   , FCEV    , & ! OUT : 
@@ -980,10 +1189,16 @@ CONTAINS
             BGAP    , WGAP    , CHV     , CHB     , EMISSI  ,           & ! OUT : 
             SHG     , SHC     , SHB     , EVG     , EVB     , GHV     , & ! OUT :
 	    GHB     , IRG     , IRC     , IRB     , TR      , EVC     , & ! OUT :
-	    CHLEAF  , CHUC    , CHV2    , CHB2    , FPICE   , PAHV    , & 
-            PAHG    , PAHB    , PAH     , LAISUN  , LAISHA  , RB        &
+	    CHLEAF  , CHUC    , CHV2    , CHB2    , FPICE   , PAHV    , & ! OUT :
+            PAHG    , PAHB    , PAH     , LAISUN  , LAISHA  , RB      , & ! OUT :
+            QINTS   , QINTR   , QDRIPS  , QDRIPR  , QTHROS  , QTHROR  , & ! OUT :
+            QSNSUB  , QSNFRO  , QSUBC   , QFROC   , QFRZC   , QMELTC  , & ! OUT :
+            QEVAC   , QDEWC   , QMELT   ,                               & ! OUT :
+            RAININ  , SNOWIN  , ACC_SSOIL, ACC_QINSUR, ACC_QSEVA      , & ! OUT :
+            ACC_ETRANI, HCPCT , EFLXB   , CANHS   ,                     & ! OUT :
+            ACC_DWATER, ACC_PRCP, ACC_ECAN, ACC_ETRAN, ACC_EDIR         & ! INOUT
 #ifdef WRF_HYDRO
-            , sfcheadrt(i,j)                               &
+            , sfcheadrt(i,j), WATBLED                                   &
 #endif
             )            ! OUT :
                   
@@ -995,8 +1210,10 @@ CONTAINS
 #ifdef WRF_HYDRO
 !AD_CHANGE: Glacier cells can produce small negative subsurface runoff for mass balance.
 !           This will crash channel routing, so only pass along positive runoff.
-            soldrain(i,j) = max(RUNSB*dt, 0.)        !mm , underground runoff
-            INFXSRT(i,j) = RUNSF*dt        !mm , surface runoff
+            !soldrain(i,j) = max(RUNSB*dt, 0.0)        !mm , underground runoff
+            soldrain(i,j) = max(RUNSB, 0.0)        !mm , underground runoff
+            INFXSRT(i,j) = RUNSF   !*dt        !mm , surface runoff
+            qtiledrain (i,j) = QTLDRN   !*dt      !mm, tile drainage
 #endif
 
 
@@ -1007,8 +1224,9 @@ CONTAINS
              GRDFLX   (I,J)                = SSOIL
 	     SMSTAV   (I,J)                = 0.0  ! [maintained as Noah consistency]
              SMSTOT   (I,J)                = 0.0  ! [maintained as Noah consistency]
-             SFCRUNOFF(I,J)                = SFCRUNOFF(I,J) + RUNSF * DT
-             UDRUNOFF (I,J)                = UDRUNOFF(I,J)  + RUNSB * DT
+             SFCRUNOFF(I,J)                = SFCRUNOFF(I,J) + RUNSF  !* DT
+             UDRUNOFF (I,J)                = UDRUNOFF(I,J)  + RUNSB  !* DT
+             QTDRAIN  (I,J)                = QTDRAIN (I,J)  + QTLDRN !* DT
              IF ( SALB > -999 ) THEN
                 ALBEDO(I,J)                = SALB
              ENDIF
@@ -1020,7 +1238,8 @@ CONTAINS
              SNOWH    (I,J)                = SNDPTH
              CANWAT   (I,J)                = CANLIQ + CANICE
              ACSNOW   (I,J)                = ACSNOW(I,J) +  PRECIP_IN(I,J) * FPICE
-             ACSNOM   (I,J)                = ACSNOM(I,J) + QSNBOT*DT + PONDING + PONDING1 + PONDING2
+!             ACSNOM   (I,J)                = ACSNOM(I,J) + QSNBOT*DT + PONDING + PONDING1 + PONDING2
+             ACSNOM   (I,J)                = ACSNOM(I,J) + QMELT*DT + PONDING + PONDING1 + PONDING2
              EMISS    (I,J)                = EMISSI
              QSFC     (I,J)                = QSFC1D
 
@@ -1057,7 +1276,6 @@ CONTAINS
              TAUSSXY  (I,J)                = TAUSS
 
 ! OUTPUT
-
              Z0       (I,J)                = Z0WRF
              ZNT      (I,J)                = Z0WRF
              T2MVXY   (I,J)                = T2MV
@@ -1109,15 +1327,69 @@ CONTAINS
              SHBXY    (I,J)                = SHB
              EVBXY    (I,J)                = EVB
              GHBXY    (I,J)                = GHB
+             canhsxy  (I,J)                = CANHS
              TRXY     (I,J)                = TR
              EVCXY    (I,J)                = EVC
              CHLEAFXY (I,J)                = CHLEAF
              CHUCXY   (I,J)                = CHUC
              CHV2XY   (I,J)                = CHV2
              CHB2XY   (I,J)                = CHB2
+             PAHXY    (I,J)                = PAH
+             PAHGXY   (I,J)                = PAHG
+             PAHBXY   (I,J)                = PAHB
+             PAHVXY   (I,J)                = PAHV
+             QINTSXY  (I,J)                = QINTS
+             QINTRXY  (I,J)                = QINTR
+             QDRIPSXY (I,J)                = QDRIPS
+             QDRIPRXY (I,J)                = QDRIPR
+             QTHROSXY (I,J)                = QTHROS
+             QTHRORXY (I,J)                = QTHROR
+             QSNSUBXY (I,J)                = QSNSUB
+             QSNFROXY (I,J)                = QSNFRO
+             QSUBCXY  (I,J)                = QSUBC
+             QFROCXY  (I,J)                = QFROC
+             QEVACXY  (I,J)                = QEVAC
+             QDEWCXY  (I,J)                = QDEWC
+             QFRZCXY  (I,J)                = QFRZC
+             QMELTCXY (I,J)                = QMELTC
+             QSNBOTXY (I,J)                = QSNBOT
+             QMELTXY  (I,J)                = QMELT
+             PONDINGXY(I,J)                = PONDING + PONDING1 + PONDING2
+             FPICEXY  (I,J)                = FPICE
+             RAINLSM  (I,J)                = RAININ
+             SNOWLSM  (I,J)                = SNOWIN
+             FORCTLSM (I,J)                = T_ML
+             FORCQLSM (I,J)                = Q_ML
+             FORCPLSM (I,J)                = P_ML
+             FORCZLSM (I,J)                = Z_ML
+             FORCWLSM (I,J)                = SQRT(U_ML*U_ML + V_ML*V_ML)
              RECHXY   (I,J)                = RECHXY(I,J) + RECH*1.E3 !RECHARGE TO THE WATER TABLE
              DEEPRECHXY(I,J)               = DEEPRECHXY(I,J) + DEEPRECH
              SMCWTDXY(I,J)                 = SMCWTD
+             ACC_SSOILXY (I,J)             = ACC_SSOIL
+             ACC_QINSURXY(I,J)             = ACC_QINSUR
+             ACC_QSEVAXY (I,J)             = ACC_QSEVA
+             ACC_ETRANIXY(I,:,J)           = ACC_ETRANI
+             ACC_DWATERXY(I,J)             = ACC_DWATER
+             ACC_PRCPXY  (I,J)             = ACC_PRCP
+             ACC_ECANXY  (I,J)             = ACC_ECAN
+             ACC_ETRANXY (I,J)             = ACC_ETRAN
+             ACC_EDIRXY  (I,J)             = ACC_EDIR
+             EFLXBXY (I,J)                 = EFLXB
+             SNOWENERGY(I,J)               = 0.0
+             SOILENERGY(I,J)               = 0.0
+             DO K = ISNOW+1, NSOIL
+               IF(K == ISNOW+1) THEN
+                 DZSNSO = - ZSNSO(K)
+               ELSE
+                 DZSNSO = ZSNSO(K-1) - ZSNSO(K)
+               END IF
+               IF(K >= 1) THEN
+                 SOILENERGY(I,J) = SOILENERGY(I,J) + DZSNSO * HCPCT(K) * (STC(K)-273.16) * 0.001
+               ELSE
+                 SNOWENERGY(I,J) = SNOWENERGY(I,J) + DZSNSO * HCPCT(K) * (STC(K)-273.16) * 0.001
+               END IF
+             ENDDO
 
              GRAINXY  (I,J) = GRAIN !GRAIN XING
              GDDXY    (I,J) = GDD   !XING 
@@ -1140,7 +1412,7 @@ CONTAINS
 
                !*** Check for harvest
                if ((gecros1d(1) >= gecros_ds1).and.(gecros1d(42) < 0)) then   
-                 if (checkIfHarvest(gecros_state, DT, gecros_ds1, gecros_ds2, gecros_ds1x, &
+                 if (checkIfHarvest(gecros1d, DT, gecros_ds1, gecros_ds2, gecros_ds1x, &
                      gecros_ds2x) == 1) then
            
                    call gecros_reinit(gecros1d)
@@ -1159,15 +1431,16 @@ CONTAINS
   END SUBROUTINE noahmplsm
 !------------------------------------------------------
 
-SUBROUTINE TRANSFER_MP_PARAMETERS(VEGTYPE,SOILTYPE,SLOPETYPE,SOILCOLOR,CROPTYPE,parameters)
+SUBROUTINE TRANSFER_MP_PARAMETERS(NSOIL,VEGTYPE,SOILTYPE,SLOPETYPE,SOILCOLOR,CROPTYPE,parameters)
 
   USE NOAHMP_TABLES
   USE MODULE_SF_NOAHMPLSM
 
   implicit none
 
+  INTEGER, INTENT(IN)    :: NSOIL
   INTEGER, INTENT(IN)    :: VEGTYPE
-  INTEGER, INTENT(IN)    :: SOILTYPE(4)
+  INTEGER, INTENT(IN)    :: SOILTYPE(NSOIL)
   INTEGER, INTENT(IN)    :: SLOPETYPE
   INTEGER, INTENT(IN)    :: SOILCOLOR
   INTEGER, INTENT(IN)    :: CROPTYPE
@@ -1207,6 +1480,7 @@ SUBROUTINE TRANSFER_MP_PARAMETERS(VEGTYPE,SOILTYPE,SLOPETYPE,SOILCOLOR,CROPTYPE,
   parameters%RC     =     RC_TABLE(VEGTYPE)       !tree crown radius (m)
   parameters%MFSNO  =  MFSNO_TABLE(VEGTYPE)       !snowmelt m parameter ()
   parameters%SCFFAC = SCFFAC_TABLE(VEGTYPE)       !snow cover factor (m) (originally hard-coded 2.5*z0 in SCF formulation)
+  parameters%CBIOM  =  CBIOM_TABLE(VEGTYPE)       !canopy biomass heat capacity parameter (m)
   parameters%SAIM   =   SAIM_TABLE(VEGTYPE,:)     !monthly stem area index, one-sided
   parameters%LAIM   =   LAIM_TABLE(VEGTYPE,:)     !monthly leaf area index, one-sided
   parameters%SLA    =    SLA_TABLE(VEGTYPE)       !single-side leaf area per Kg [m2/kg]
@@ -1367,10 +1641,16 @@ SUBROUTINE TRANSFER_MP_PARAMETERS(VEGTYPE,SOILTYPE,SLOPETYPE,SOILCOLOR,CROPTYPE,
       parameters%SMCREF(isoil) = SMCREF_TABLE (SOILTYPE(isoil))
       parameters%SMCWLT(isoil) = SMCWLT_TABLE (SOILTYPE(isoil))
     end do
-    
     parameters%F1     = F1_TABLE(SOILTYPE(1))
     parameters%REFDK  = REFDK_TABLE
     parameters%REFKDT = REFKDT_TABLE
+    parameters%BVIC   = BVIC_TABLE(SOILTYPE(1))
+    parameters%AXAJ   = AXAJ_TABLE(SOILTYPE(1))
+    parameters%BXAJ   = BXAJ_TABLE(SOILTYPE(1))
+    parameters%XXAJ   = XXAJ_TABLE(SOILTYPE(1))
+    parameters%BDVIC  = BDVIC_TABLE(SOILTYPE(1))
+    parameters%GDVIC  = GDVIC_TABLE(SOILTYPE(1))
+    parameters%BBVIC  = BBVIC_TABLE(SOILTYPE(1))
 
 !------------------------------------------------------------------------------------------!
 ! Transfer irrigation parameters
@@ -1384,6 +1664,21 @@ SUBROUTINE TRANSFER_MP_PARAMETERS(VEGTYPE,SOILTYPE,SLOPETYPE,SOILCOLOR,CROPTYPE,
     parameters%MICIR_RATE = MICIR_RATE_TABLE    ! mm/h, micro irrigation rate
     parameters%FIRTFAC    = FIRTFAC_TABLE       ! flood application rate factor
     parameters%IR_RAIN    = IR_RAIN_TABLE       ! maximum precipitation to stop irrigation trigger
+
+!------------------------------------------------------------------------------------------!
+! Transfer tiledrain parameters
+!------------------------------------------------------------------------------------------!
+   parameters%KLAT_FAC        = KLAT_FAC_TABLE(SOILTYPE(1))
+   parameters%TDSMC_FAC       = TDSMCFAC_TABLE(SOILTYPE(1))
+   parameters%TD_DC           = TD_DC_TABLE(SOILTYPE(1))
+   parameters%TD_DCOEF        = TD_DCOEF_TABLE(SOILTYPE(1)) 
+   parameters%TD_RADI         = TD_RADI_TABLE(SOILTYPE(1)) 
+   parameters%TD_SPAC         = TD_SPAC_TABLE(SOILTYPE(1)) 
+   parameters%TD_DDRAIN       = TD_DDRAIN_TABLE(SOILTYPE(1))
+   parameters%TD_DEPTH        = TD_DEPTH_TABLE(SOILTYPE(1))
+   parameters%TD_ADEPTH       = TD_ADEPTH_TABLE(SOILTYPE(1))
+   parameters%DRAIN_LAYER_OPT = DRAIN_LAYER_OPT_TABLE
+   parameters%TD_D            = TD_D_TABLE(SOILTYPE(1)) 
 
 ! ----------------------------------------------------------------------
 ! Transfer GENPARM parameters
@@ -1550,7 +1845,7 @@ SUBROUTINE PEDOTRANSFER_SR2006(nsoil,sand,clay,orgm,parameters)
        ids,ide, jds,jde, kds,kde,                &
        ims,ime, jms,jme, kms,kme,                &
        its,ite, jts,jte, kts,kte,                &
-       smoiseq  ,smcwtdxy ,rechxy   ,deeprechxy, areaxy, dx, dy, msftx, msfty,&     ! Optional groundwater
+       smoiseq  ,smcwtdxy ,rechxy   ,deeprechxy, qtdrain, areaxy, dx, dy, msftx, msfty,& ! Optional groundwater
        wtddt    ,stepwtd  ,dt       ,qrfsxy     ,qspringsxy  , qslatxy    ,  &      ! Optional groundwater
        fdepthxy ,ht     ,riverbedxy ,eqzwt     ,rivercondxy ,pexpxy       ,  &      ! Optional groundwater
        rechclim,                                                             &      ! Optional groundwater
@@ -1631,6 +1926,7 @@ SUBROUTINE PEDOTRANSFER_SR2006(nsoil,sand,clay,orgm,parameters)
     REAL, DIMENSION(ims:ime,jms:jme), INTENT(INOUT) :: fastcpxy    !short-lived carbon, shallow soil [g/m2]
     REAL, DIMENSION(ims:ime,jms:jme), INTENT(INOUT) :: xsaixy      !stem area index
     REAL, DIMENSION(ims:ime,jms:jme), INTENT(INOUT) :: lai         !leaf area index
+    REAL, DIMENSION(ims:ime,jms:jme), INTENT(INOUT) :: qtdrain     !tile drainage (mm)
 
     INTEGER, DIMENSION(ims:ime,  jms:jme), INTENT(OUT) :: cropcat
     REAL   , DIMENSION(ims:ime,5,jms:jme), INTENT(IN ) :: croptype
@@ -1676,6 +1972,7 @@ SUBROUTINE PEDOTRANSFER_SR2006(nsoil,sand,clay,orgm,parameters)
     REAL, DIMENSION(ims:ime,jms:jme), INTENT(INOUT) :: chstarxy        !dummy
 !jref:end
 
+    logical :: urbanpt_flag ! added to identify urban pixels by accounting for LCZ
 
     REAL, DIMENSION(1:NSOIL)  :: ZSOIL      ! Depth of the soil layer bottom (m) from 
     !                                                   the surface (negative)
@@ -1704,8 +2001,9 @@ SUBROUTINE PEDOTRANSFER_SR2006(nsoil,sand,clay,orgm,parameters)
     call read_mp_rad_parameters()
     call read_mp_global_parameters()
     call read_mp_crop_parameters()
+    call read_tiledrain_parameters()
     call read_mp_optional_parameters()
-    if(iopt_irr  >= 1) call read_mp_irrigation_parameters()
+    call read_mp_irrigation_parameters(iopt_irr)
 
     IF( .NOT. restart ) THEN
 
@@ -1726,7 +2024,7 @@ SUBROUTINE PEDOTRANSFER_SR2006(nsoil,sand,clay,orgm,parameters)
        ENDIF
 
 
-       ! Check if snow/snowh are consistent and cap SWE at 5000mm;
+       ! Check if snow/snowh are consistent and cap SWE at 2000mm;
        !  the Noah-MP code does it internally but if we don't do it here, problems ensue
        DO J = jts,jtf
           DO I = its,itf
@@ -1735,9 +2033,9 @@ SUBROUTINE PEDOTRANSFER_SR2006(nsoil,sand,clay,orgm,parameters)
                                      ,i,j,snow(i,j),snowh(i,j)
                CALL wrf_message(err_message)
              ENDIF
-             IF ( SNOW( i,j ) > 5000. ) THEN
-               SNOWH(I,J) = SNOWH(I,J) * 5000. / SNOW(I,J)      ! SNOW in mm and SNOWH in m
-               SNOW (I,J) = 5000.                               ! cap SNOW at 5000, maintain density
+             IF ( SNOW( i,j ) > 2000.0 ) THEN
+               SNOWH(I,J) = SNOWH(I,J) * 2000.0 / SNOW(I,J)      ! SNOW in mm and SNOWH in m
+               SNOW (I,J) = 2000.0                               ! cap SNOW at 2000, maintain density
              ENDIF
           ENDDO
        ENDDO
@@ -1814,6 +2112,7 @@ SUBROUTINE PEDOTRANSFER_SR2006(nsoil,sand,clay,orgm,parameters)
 
        DO J = jts,jtf
           DO I = its,itf
+             qtdrain    (I,J) = 0.
              tvxy       (I,J) = TSK(I,J)
 	       if(snow(i,j) > 0.0 .and. tsk(i,j) > 273.15) tvxy(I,J) = 273.15
              tgxy       (I,J) = TSK(I,J)
@@ -1852,8 +2151,17 @@ SUBROUTINE PEDOTRANSFER_SR2006(nsoil,sand,clay,orgm,parameters)
                    areaxy     (I,J) = (DX * DY) / ( MSFTX(I,J) * MSFTY(I,J) )
              endif
 
+! add urban flag to include LCZ
+           urbanpt_flag = .false.   
+           IF( IVGTYP(I,J) == ISURBAN_TABLE .or. IVGTYP(I,J) == LCZ_1_TABLE .or. IVGTYP(I,J) == LCZ_2_TABLE .or. &
+               IVGTYP(I,J) == LCZ_3_TABLE   .or. IVGTYP(I,J) == LCZ_4_TABLE .or. IVGTYP(I,J) == LCZ_5_TABLE .or. &
+               IVGTYP(I,J) == LCZ_6_TABLE   .or. IVGTYP(I,J) == LCZ_7_TABLE .or. IVGTYP(I,J) == LCZ_8_TABLE .or. &
+               IVGTYP(I,J) == LCZ_9_TABLE   .or. IVGTYP(I,J) == LCZ_10_TABLE .or. IVGTYP(I,J) == LCZ_11_TABLE ) THEN
+               urbanpt_flag = .true.
+           ENDIF
+
            IF(IVGTYP(I,J) == ISBARREN_TABLE .OR. IVGTYP(I,J) == ISICE_TABLE .OR. &
-	      ( SF_URBAN_PHYSICS == 0 .AND. IVGTYP(I,J) == ISURBAN_TABLE )  .OR. &
+	      ( SF_URBAN_PHYSICS == 0 .AND. urbanpt_flag )  .OR. &
 	      IVGTYP(I,J) == ISWATER_TABLE ) THEN
 	     
 	     lai        (I,J) = 0.0
@@ -1872,7 +2180,11 @@ SUBROUTINE PEDOTRANSFER_SR2006(nsoil,sand,clay,orgm,parameters)
 	     
 	     lai        (I,J) = max(lai(i,j),0.05)             ! at least start with 0.05 for arbitrary initialization (v3.7)
              xsaixy     (I,J) = max(0.1*lai(I,J),0.05)         ! MB: arbitrarily initialize SAI using input LAI (v3.7)
-             masslai = 1000. / max(SLA_TABLE(IVGTYP(I,J)),1.0) ! conversion from lai to mass  (v3.7)
+             if (urbanpt_flag) then
+                 masslai = 1000. / max(SLA_TABLE(NATURAL_TABLE),1.0) ! conversion from lai to mass  (v3.7)
+             else
+                 masslai = 1000. / max(SLA_TABLE(IVGTYP(I,J)),1.0) ! conversion from lai to mass  (v3.7)
+             endif 
              lfmassxy   (I,J) = lai(i,j)*masslai               ! use LAI to initialize (v3.7)
              masssai = 1000. / 3.0                             ! conversion from lai to mass (v3.7)
              stmassxy   (I,J) = xsaixy(i,j)*masssai            ! use SAI to initialize (v3.7)
@@ -2130,8 +2442,9 @@ SUBROUTINE PEDOTRANSFER_SR2006(nsoil,sand,clay,orgm,parameters)
     SUBROUTINE GROUNDWATER_INIT (   &
             &            GRID, NSOIL , DZS, ISLTYP, IVGTYP, WTDDT , &
             &            FDEPTH, TOPO, RIVERBED, EQWTD, RIVERCOND, PEXP , AREA ,WTD ,  &
-            &            SMOIS,SH2O, SMOISEQ, SMCWTDXY, DEEPRECHXY, RECHXY ,  &
-            &            QSLATXY, QRFSXY, QSPRINGSXY,                  &
+            &            SMOIS,SH2O, SMOISEQ, SMCWTDXY,  &
+            &            QLATXY, QSLATXY, QRFXY, QRFSXY, &
+            &            DEEPRECHXY, RECHXY , QSPRINGXY, QSPRINGSXY, &
             &            rechclim  ,                                   &
             &            ids,ide, jds,jde, kds,kde,                    &
             &            ims,ime, jms,jme, kms,kme,                    &
@@ -2140,7 +2453,9 @@ SUBROUTINE PEDOTRANSFER_SR2006(nsoil,sand,clay,orgm,parameters)
 
 
   USE NOAHMP_TABLES, ONLY : BEXP_TABLE,SMCMAX_TABLE,PSISAT_TABLE,SMCWLT_TABLE,DWSAT_TABLE,DKSAT_TABLE, &
-                                ISURBAN_TABLE, ISICE_TABLE ,ISWATER_TABLE
+                            ISURBAN_TABLE, ISICE_TABLE ,ISWATER_TABLE, &
+                            LCZ_1_TABLE,LCZ_2_TABLE,LCZ_3_TABLE,LCZ_4_TABLE,LCZ_5_TABLE,LCZ_6_TABLE,&
+                            LCZ_7_TABLE,LCZ_8_TABLE,LCZ_9_TABLE,LCZ_10_TABLE,LCZ_11_TABLE
   USE module_sf_noahmp_groundwater, ONLY : LATERALFLOW
   USE module_domain, only: domain
 #if (EM_CORE == 1)
@@ -2177,7 +2492,11 @@ SUBROUTINE PEDOTRANSFER_SR2006(nsoil,sand,clay,orgm,parameters)
                                                            RECHXY, &
                                                            QSLATXY, &
                                                            QRFSXY, &
-                                                           QSPRINGSXY  
+                                                           QSPRINGSXY, &
+                                                           QLATXY, &
+                                                           QRFXY, &
+                                                           QSPRINGXY
+
 ! local
     INTEGER  :: I,J,K,ITER,itf,jtf, NITER, NCOUNT,NS
     REAL :: BEXP,SMCMAX,PSISAT,SMCWLT,DWSAT,DKSAT
@@ -2187,6 +2506,7 @@ SUBROUTINE PEDOTRANSFER_SR2006(nsoil,sand,clay,orgm,parameters)
     REAL, DIMENSION(1:NSOIL) :: SMCEQ,ZSOIL
     REAL,      DIMENSION( ims:ime, jms:jme )    :: QLAT, QRF
     INTEGER,   DIMENSION( ims:ime, jms:jme )    :: LANDMASK !-1 for water (ice or no ice) and glacial areas, 1 for land where the LSM does its soil moisture calculations
+    logical :: urbanpt_flag ! added to identify urban pixels by accounting for LCZ
 
        ! Given the soil layer thicknesses (in DZS), calculate the soil layer
        ! depths from the surface.
@@ -2332,7 +2652,16 @@ EQWTD=WTD
              BEXP   =   BEXP_TABLE(ISLTYP(I,J))
              SMCMAX = SMCMAX_TABLE(ISLTYP(I,J))
              SMCWLT = SMCWLT_TABLE(ISLTYP(I,J))
-             IF(IVGTYP(I,J)==ISURBAN_TABLE)THEN
+             ! add urban flag to include LCZ
+             urbanpt_flag = .false.
+             IF( IVGTYP(I,J) == ISURBAN_TABLE .or. IVGTYP(I,J) == LCZ_1_TABLE .or. IVGTYP(I,J) == LCZ_2_TABLE .or. &
+                 IVGTYP(I,J) == LCZ_3_TABLE   .or. IVGTYP(I,J) == LCZ_4_TABLE .or. IVGTYP(I,J) == LCZ_5_TABLE .or. &
+                 IVGTYP(I,J) == LCZ_6_TABLE   .or. IVGTYP(I,J) == LCZ_7_TABLE .or. IVGTYP(I,J) == LCZ_8_TABLE .or. &
+                 IVGTYP(I,J) == LCZ_9_TABLE   .or. IVGTYP(I,J) == LCZ_10_TABLE .or. IVGTYP(I,J) == LCZ_11_TABLE ) THEN
+                 urbanpt_flag = .true.
+             ENDIF
+             !IF(IVGTYP(I,J)==ISURBAN_TABLE)THEN
+             IF (urbanpt_flag) THEN
                  SMCMAX = 0.45         
                  SMCWLT = 0.40         
              ENDIF 
@@ -2403,16 +2732,19 @@ EQWTD=WTD
             ELSE
               SMOISEQ (I,1:NSOIL,J) = SMCMAX
               SMCWTDXY(I,J) = SMCMAX
-              WTD(I,J) = 0.
+              WTD(I,J) = 0.0
             ENDIF
 
 !zero out some arrays
 
-             DEEPRECHXY(I,J) = 0.
-             RECHXY(I,J) = 0.
-             QSLATXY(I,J) = 0.
-             QRFSXY(I,J) = 0.
-             QSPRINGSXY(I,J) = 0.
+             QLATXY(I,J) = 0.0
+             QSLATXY(I,J) = 0.0
+             QRFXY(I,J) = 0.0
+             QRFSXY(I,J) = 0.0
+             DEEPRECHXY(I,J) = 0.0
+             RECHXY(I,J) = 0.0
+             QSPRINGXY(I,J) = 0.0
+             QSPRINGSXY(I,J) = 0.0
 
           ENDDO
        ENDDO
@@ -2690,7 +3022,7 @@ end function checkIfHarvest
                                 chs,           chs2,           cqs2,                        & !H
                       num_urban_ndm,  urban_map_zrd,  urban_map_zwd, urban_map_gd,          & !I multi-layer urban
                        urban_map_zd,  urban_map_zdf,   urban_map_bd, urban_map_wd,          & !I multi-layer urban
-                      urban_map_gbd,  urban_map_fbd, urban_map_zgrd,                                      & !I multi-layer urban
+                      urban_map_gbd,  urban_map_fbd, urban_map_zgrd,                        & !I multi-layer urban
                        num_urban_hi,                                                        & !I multi-layer urban
                           trb_urb4d,      tw1_urb4d,      tw2_urb4d,  tgb_urb4d,            & !H multi-layer urban
                          tlev_urb3d,     qlev_urb3d,                                        & !H multi-layer urban
@@ -2706,6 +3038,7 @@ end function checkIfHarvest
                           dgr_urb3d,       dg_urb3d,      lfr_urb3d,  lfg_urb3d,            & !RMS
                            lp_urb2d,       hi_urb2d,       lb_urb2d,  hgt_urb2d,            & !H multi-layer urban
                            mh_urb2d,     stdh_urb2d,       lf_urb2d,                        & !SLUCM
+                         lf_urb2d_s,       z0_urb2d,         vegfra,                        & !SLUCM
                              th_phy,            rho,          p_phy,        ust,            & !I multi-layer urban
                                 gmt,         julday,          xlong,       xlat,            & !I multi-layer urban
                             a_u_bep,        a_v_bep,        a_t_bep,    a_q_bep,            & !O multi-layer urban
@@ -2718,7 +3051,9 @@ end function checkIfHarvest
   USE module_sf_bep,      only: bep
   USE module_sf_bep_bem,  only: bep_bem
   USE module_ra_gfdleta,  only: cal_mon_day
-  USE NOAHMP_TABLES, ONLY: ISURBAN_TABLE
+  USE NOAHMP_TABLES, ONLY: ISURBAN_TABLE,LCZ_1_TABLE,LCZ_2_TABLE,LCZ_3_TABLE,LCZ_4_TABLE, &
+                           LCZ_5_TABLE,LCZ_6_TABLE,LCZ_7_TABLE,LCZ_8_TABLE,  &
+                           LCZ_9_TABLE,LCZ_10_TABLE,LCZ_11_TABLE
   USE module_model_constants, only: KARMAN, CP, XLV
 !----------------------------------------------------------------
     IMPLICIT NONE
@@ -2908,6 +3243,11 @@ end function checkIfHarvest
      REAL :: hgt_urb
      REAL, DIMENSION(4) :: lf_urb
 
+! Distributed aerodynamics parameters
+     REAL :: lf_urb_s
+     REAL :: z0_urb
+     REAL :: vegfrac
+
 ! Local variables
 
      INTEGER :: I,J,K
@@ -2946,6 +3286,9 @@ end function checkIfHarvest
      REAL, OPTIONAL, DIMENSION( ims:ime, jms:jme ),                     INTENT(IN   ) :: mh_urb2d
      REAL, OPTIONAL, DIMENSION( ims:ime, jms:jme ),                     INTENT(IN   ) :: stdh_urb2d
      REAL, OPTIONAL, DIMENSION( ims:ime, 4, jms:jme ),                  INTENT(IN   ) :: lf_urb2d
+     REAL, OPTIONAL, DIMENSION( ims:ime, jms:jme ),                     INTENT(IN   ) :: lf_urb2d_s
+     REAL, OPTIONAL, DIMENSION( ims:ime, jms:jme ),                     INTENT(IN   ) :: z0_urb2d
+     REAL, OPTIONAL, DIMENSION( ims:ime, jms:jme ),                     INTENT(IN   ) :: vegfra
 
      REAL, OPTIONAL, DIMENSION( ims:ime, 1:urban_map_zrd, jms:jme ),    INTENT(INOUT) :: trb_urb4d
      REAL, OPTIONAL, DIMENSION( ims:ime, 1:urban_map_zwd, jms:jme ),    INTENT(INOUT) :: tw1_urb4d
@@ -3039,8 +3382,10 @@ JLOOP : DO J = jts, jte
 ILOOP : DO I = its, ite
 
 
-  IF( IVGTYP(I,J) == ISURBAN_TABLE .or. IVGTYP(I,J) == 31 .or. &
-      IVGTYP(I,J) == 32 .or. IVGTYP(I,J) == 33 ) THEN
+  IF( IVGTYP(I,J) == ISURBAN_TABLE .or. IVGTYP(I,J) == LCZ_1_TABLE .or. IVGTYP(I,J) == LCZ_2_TABLE .or. &
+      IVGTYP(I,J) == LCZ_3_TABLE   .or. IVGTYP(I,J) == LCZ_4_TABLE .or. IVGTYP(I,J) == LCZ_5_TABLE .or. &
+      IVGTYP(I,J) == LCZ_6_TABLE   .or. IVGTYP(I,J) == LCZ_7_TABLE .or. IVGTYP(I,J) == LCZ_8_TABLE .or. &
+      IVGTYP(I,J) == LCZ_9_TABLE   .or. IVGTYP(I,J) == LCZ_10_TABLE .or. IVGTYP(I,J) == LCZ_11_TABLE ) THEN
 
     UTYPE_URB = UTYPE_URB2D(I,J) !urban type (low, high or industrial)
 
@@ -3054,7 +3399,7 @@ ILOOP : DO I = its, ite
     SSGD_URB  = 0.8*SWDOWN(I,J)                           ! [W/m/m]     
     SSGQ_URB  = SSG_URB-SSGD_URB                          ! [W/m/m]
     LLG_URB   = GLW(I,J)                                  ! [W/m/m]
-    RAIN_URB  = RAINBL(I,J)                               ! [mm]       
+    RAIN_URB  = RAINBL(I,J) / DT * 3600.0                 ! [mm/hr]       
     RHOO_URB  = (P8W3D(I,KTS+1,J)+P8W3D(I,KTS,J))*0.5 / (287.04 * TA_URB * (1.0+ 0.61 * QA_URB)) ![kg/m/m/m] 
     ZA_URB    = 0.5*DZ8W(I,1,J)                           ! [m]         
     DELT_URB  = DT                                        ! [sec]
@@ -3139,6 +3484,10 @@ ILOOP : DO I = its, ite
     IF (I.EQ.73.AND.J.EQ.125)THEN
       CHECK = 1
     END IF
+! Distributed aerodynamics
+    lf_urb_s = lf_urb2d_s(I, J)
+    z0_urb = z0_urb2d(I, J)
+    vegfrac = vegfra(I, J) / 100
 
 ! Call urban
 
@@ -3163,7 +3512,8 @@ ILOOP : DO I = its, ite
             hgt_urb,    frc_urb,     lb_urb,      check, CMCR_URB,TGR_URB,             & ! H
            TGRL_URB,    SMR_URB,   CMGR_URB,   CHGR_URB,   jmonth,                     & ! H
           DRELR_URB,  DRELB_URB,                                                       & ! H
-          DRELG_URB,FLXHUMR_URB,FLXHUMB_URB,FLXHUMG_URB )
+          DRELG_URB,FLXHUMR_URB,FLXHUMB_URB,FLXHUMG_URB,                               &
+          lf_urb_s, z0_urb, vegfrac)
 
     TS_URB2D(I,J) = TS_URB
 
@@ -3172,7 +3522,7 @@ ILOOP : DO I = its, ite
     QFX(I,J)      = FRC_URB2D(I,J) * LH_KINEMATIC_URB &
                        + (1-FRC_URB2D(I,J))* QFX(I,J)                                  ![kg/m/m/s] 
     LH(I,J)       = FRC_URB2D(I,J) * LH_URB  + (1-FRC_URB2D(I,J)) * LH(I,J)            ![W/m/m]   
-    GRDFLX(I,J)   = FRC_URB2D(I,J) * (G_URB) + (1-FRC_URB2D(I,J)) * GRDFLX(I,J)        ![W/m/m]  
+    GRDFLX(I,J)   = FRC_URB2D(I,J) * (G_URB*(-1.0)) + (1-FRC_URB2D(I,J)) * GRDFLX(I,J) ![W/m/m] positive: downward direction
     TSK(I,J)      = FRC_URB2D(I,J) * TS_URB  + (1-FRC_URB2D(I,J)) * TSK(I,J)           ![K]    
 !    Q1            = QSFC(I,J)/(1.0+QSFC(I,J))                                         
 !    Q1            = FRC_URB2D(I,J) * QS_URB  + (1-FRC_URB2D(I,J)) * Q1                 ![-]
@@ -3401,7 +3751,7 @@ IF((SF_URBAN_PHYSICS == 2).OR.(SF_URBAN_PHYSICS == 3))THEN
 
 ! rename *_urb to sh_urb2d,lh_urb2d,g_urb2d,rn_urb2d
 
-    grdflx(i,j)   = (1.-frc_urb2d(i,j))*grdflx_rural(i,j)+ frc_urb2d(i,j)*grdflx_urb(i,j)
+    grdflx(i,j)   = (1.-frc_urb2d(i,j))*grdflx_rural(i,j)+ frc_urb2d(i,j)*grdflx_urb(i,j)*(-1.0) ! positive: downward direction
     qfx(i,j)      = (1.-frc_urb2d(i,j))*qfx_rural(i,j)   + qfx_urb(i,j)
     lh(i,j)       = qfx(i,j)*xlv
     hfx(i,j)      = hfx_urb(i,j)                         + (1-frc_urb2d(i,j))*hfx_rural(i,j)      ![W/m/m]
